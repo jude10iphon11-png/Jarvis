@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S.</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; overflow-x: hidden;
+  background: radial-gradient(ellipse at center, #10243a 0%, #050b14 48%, #02050a 100%);
+  color: #d9f4ff;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  display: flex; flex-direction: column; align-items: center;
+}
+header { text-align: center; padding: 28px 12px 0; }
+h1 { margin: 0; font-size: 25px; letter-spacing: 7px; color: #dff8ff; text-shadow: 0 0 18px #25bfff; }
+.subtitle { margin-top: 9px; font-size: 10px; letter-spacing: 4px; color: #55cfff; }
+.status { margin-top: 15px; font-size: 11px; color: #65e9c2; letter-spacing: 2px; }
+
+.core { position: relative; width: 240px; height: 240px; margin: 42px auto 30px; display: grid; place-items: center; }
+.ring { position: absolute; border: 1px solid rgba(65,190,255,.55); border-radius: 50%; box-shadow: 0 0 18px rgba(0,170,255,.2); }
+.ring.one { width: 100%; height: 100%; border-top: 3px solid #6be4ff; animation: spin 8s linear infinite; }
+.ring.two { width: 82%; height: 82%; border-bottom: 3px solid #159cff; animation: spin 5s linear infinite reverse; }
+.ring.three { width: 63%; height: 63%; border-left: 2px solid #8ceeff; animation: spin 3s linear infinite; }
+.ring.four { width: 43%; height: 43%; border: 2px solid #54dfff; box-shadow: 0 0 30px #008dff, inset 0 0 25px #007bff; animation: pulse 2s ease-in-out infinite; }
+.core.active .ring { box-shadow: 0 0 25px #16cfff; }
+.core.active .ring.four { background: rgba(0,145,255,.2); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 0%,100% { transform: scale(.92); opacity: .7; } 50% { transform: scale(1.08); opacity: 1; } }
+
+main { width: min(92%, 540px); text-align: center; }
+.message {
+  min-height: 90px; padding: 18px; line-height: 1.6; font-size: 15px; white-space: pre-wrap;
+  border: 1px solid rgba(70,190,255,.25); border-radius: 14px;
+  background: rgba(5,22,38,.72); box-shadow: 0 0 25px rgba(0,130,255,.08);
+}
+.label { color: #55cfff; font-size: 10px; letter-spacing: 3px; margin: 18px 0 9px; }
+.controls { display: flex; gap: 9px; margin-top: 15px; }
+input { min-width: 0; flex: 1; background: #071727; color: white; border: 1px solid #24648a; border-radius: 10px; padding: 14px; font-size: 16px; outline: none; }
+input:focus { border-color: #6be4ff; }
+button { background: linear-gradient(135deg,#087ec4,#19bde8); color: white; border: 0; border-radius: 10px; padding: 13px 16px; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .45; }
+.ghost { width: 100%; margin-top: 10px; background: transparent; border: 1px solid #168fc4; color: #8deaff; }
+.options { display: flex; gap: 9px; }
+footer { margin: 35px 0 20px; font-size: 9px; color: #52768c; letter-spacing: 2px; }
+</style>
+</head>
+
+<body>
+<header>
+  <h1>J.A.R.V.I.S.</h1>
+  <div class="subtitle">PERSONAL AI ASSISTANT</div>
+  <div class="status" id="status">● SYSTEM ONLINE</div>
+</header>
+
+<div class="core" id="core">
+  <div class="ring one"></div>
+  <div class="ring two"></div>
+  <div class="ring three"></div>
+  <div class="ring four"></div>
+</div>
+
+<main>
+  <div class="label">ASSISTANT INTERFACE</div>
+  <div class="message" id="output">Guten Tag. Ich bin J.A.R.V.I.S.
+Wie kann ich Ihnen behilflich sein?</div>
+
+  <div class="controls">
+    <input id="message" placeholder="Nachricht an J.A.R.V.I.S. ..." autocomplete="off">
+    <button id="send" onclick="sendMessage()">Senden</button>
+  </div>
+
+  <div class="options">
+    <button class="ghost" id="mode" onclick="toggleMode()">⚡ QUICK MODE</button>
+    <button class="ghost" id="reset" onclick="resetChat()">NEUES GESPRÄCH</button>
+  </div>
+
+  <button class="ghost" id="voice" onclick="toggleVoice()">🎙️ GESPRÄCH STARTEN</button>
+</main>
+
+<footer>J.A.R.V.I.S. · SECURE ASSISTANT SYSTEM</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const output = $("output"), statusText = $("status"), core = $("core");
+const input = $("message"), sendButton = $("send"), modeButton = $("mode");
+const resetButton = $("reset"), voiceButton = $("voice");
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+let chatHistory = [];
+let mode = "quick";
+let voiceChat = false;
+let recognition = null;
+
+function getSettings() {
+  let url = localStorage.getItem("jarvisUrl");
+  let password = localStorage.getItem("jarvisPassword");
+  if (!url) url = (prompt("Web-App-URL (endet auf /exec):") || "").trim();
+  if (!password) password = prompt("J.A.R.V.I.S.-Passwort:") || "";
+  if (!url.endsWith("/exec") || !password) {
+    output.textContent = "URL oder Passwort fehlt. Die URL muss auf /exec enden.";
+    return null;
+  }
+  localStorage.setItem("jarvisUrl", url);
+  localStorage.setItem("jarvisPassword", password);
+  return { url, password };
+}
+
+function showIdle() {
+  statusText.textContent = "● SYSTEM ONLINE";
+  core.classList.remove("active");
+}
+
+function setBusy(busy) {
+  sendButton.disabled = busy;
+  resetButton.disabled = busy;
+  if (!busy) return showIdle();
+  statusText.textContent = "◉ PROCESSING REQUEST";
+  core.classList.add("active");
+}
+
+function toggleMode() {
+  mode = mode === "quick" ? "deep" : "quick";
+  modeButton.textContent = mode === "deep" ? "🧠 DEEP MODE" : "⚡ QUICK MODE";
+}
+
+function resetChat() {
+  chatHistory = [];
+  stopVoice();
+  output.textContent = "Neues Gespräch. Wie kann ich Ihnen behilflich sein?";
+}
+
+// iPhone: Sprachausgabe muss durch Antippen freigeschaltet werden
+function unlockSpeech() {
+  if ("speechSynthesis" in window) {
+    speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  }
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const speech = new SpeechSynthesisUtterance(text.replace(/[*#`]/g, ""));
+  speech.lang = "de-DE";
+  speech.rate = 0.95;
+  speech.onend = listen; // nach der Antwort wieder zuhören
+  speechSynthesis.speak(speech);
+}
+
+async function sendMessage() {
+  const message = input.value.trim();
+  if (!message || sendButton.disabled) return;
+  const settings = getSettings();
+  if (!settings) return;
+
+  unlockSpeech();
+  output.textContent = "J.A.R.V.I.S. analysiert Ihre Anfrage ...";
+  input.value = "";
+  setBusy(true);
+
+  try {
+    const response = await fetch(settings.url, {
+      method: "POST",
+      body: JSON.stringify({
+        password: settings.password, message, mode, history: chatHistory
+      })
+    });
+    const data = await response.json();
+    if (data.error) throw new Error(data.error);
+
+    chatHistory.push({ role: "user", text: message });
+    chatHistory.push({ role: "model", text: data.answer });
+    chatHistory = chatHistory.slice(-20);
+    output.textContent = data.answer;
+    setBusy(false);
+    speak(data.answer);
+  } catch (error) {
+    if (error.message === "Falsches Passwort.") {
+      localStorage.removeItem("jarvisPassword");
+    } else if (error.name !== "Error") {
+      localStorage.removeItem("jarvisUrl");
+    }
+    stopVoice();
+    output.textContent = "Es ist ein Fehler aufgetreten: " + error.message;
+    input.value = message;
+    setBusy(false);
+  }
+}
+
+input.addEventListener("keydown", event => {
+  if (event.key === "Enter") sendMessage();
+});
+
+function toggleVoice() {
+  if (voiceChat) {
+    stopVoice();
+    return showIdle();
+  }
+  if (!Recognition) {
+    output.textContent = "Dieser Browser unterstützt keine Spracherkennung.";
+    return;
+  }
+  if (!getSettings()) return;
+  voiceChat = true;
+  voiceButton.textContent = "⏹ GESPRÄCH BEENDEN";
+  unlockSpeech();
+  listen();
+}
+
+function stopVoice() {
+  voiceChat = false;
+  voiceButton.textContent = "🎙️ GESPRÄCH STARTEN";
+  if (recognition) recognition.abort();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+}
+
+function listen() {
+  if (!voiceChat || sendButton.disabled) return;
+
+  recognition = new Recognition();
+  recognition.lang = "de-DE";
+  recognition.interimResults = false;
+
+  recognition.onstart = () => {
+    statusText.textContent = "◉ LISTENING";
+    core.classList.add("active");
+  };
+  recognition.onresult = event => {
+    input.value = event.results[0][0].transcript;
+    sendMessage();
+  };
+  recognition.onerror = event => {
+    if (!voiceChat) return;
+    stopVoice();
+    output.textContent = "Mikrofon pausiert (" + event.error +
+      "). Tippe erneut auf den Knopf.";
+  };
+  recognition.onend = () => {
+    if (!sendButton.disabled) showIdle();
+  };
+  recognition.start();
+}
+</script>
+</body>
+</html>
